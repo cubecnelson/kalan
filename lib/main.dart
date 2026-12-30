@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'model.dart';
+import 'social.dart';
 import 'speak.dart';
 import 'state.dart';
 
@@ -146,6 +147,7 @@ class KalanShell extends StatelessWidget {
   Widget _body() {
     return switch (state.view) {
       'search' => SearchScreen(state: state),
+      'friends' => FriendsScreen(state: state),
       'place' => PlaceScreen(state: state),
       'review' => ReviewScreen(state: state),
       'profile' => ProfileScreen(state: state),
@@ -160,19 +162,26 @@ class KalanShell extends StatelessWidget {
       indicatorColor: primarySoft,
       selectedIndex: switch (current) {
         'search' => 1,
-        'profile' => 3,
+        'friends' => 2,
+        'profile' => 4,
         _ => 0,
       },
       onDestinationSelected: (i) {
-        if (i == 2) {
+        if (i == 3) {
           state.setVoice(true);
         } else {
-          state.setView(i == 1 ? 'search' : i == 3 ? 'profile' : 'home');
+          state.setView(switch (i) {
+            1 => 'search',
+            2 => 'friends',
+            4 => 'profile',
+            _ => 'home',
+          });
         }
       },
       destinations: const [
         NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: '首頁'),
         NavigationDestination(icon: Icon(Icons.search), label: '附近'),
+        NavigationDestination(icon: Icon(Icons.people_outline), selectedIcon: Icon(Icons.people), label: '朋友'),
         NavigationDestination(icon: Icon(Icons.mic_none), selectedIcon: Icon(Icons.mic), label: '講嘢'),
         NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: '我的'),
       ],
@@ -218,6 +227,7 @@ class SideRail extends StatelessWidget {
           const SizedBox(height: 28),
           item('home', Icons.home_outlined, '首頁'),
           item('search', Icons.search, '附近'),
+          item('friends', Icons.people_outline, '朋友'),
           item('voice', Icons.mic_none, '講嘢'),
           item('profile', Icons.person_outline, '我的'),
           const Spacer(),
@@ -293,6 +303,16 @@ class HomeScreen extends StatelessWidget {
           label: const Text('把今日提示交給家人'),
         ),
         const SizedBox(height: 22),
+        const Text('好友推介', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 4),
+        Text(state.tasteLine(), style: const TextStyle(color: muted)),
+        const SizedBox(height: 10),
+        if (state.suggestions().isEmpty)
+          const KCard(child: Text('好友未有適合你的分享。到「朋友」加人或分享一款菜。'))
+        else
+          for (final pick in state.suggestions().take(2))
+            Padding(padding: const EdgeInsets.only(bottom: 12), child: SuggestionCard(state: state, pick: pick)),
+        const SizedBox(height: 10),
         Row(
           children: [
             const Expanded(child: Text('附近較適合', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700))),
@@ -479,6 +499,12 @@ class _PlaceScreenState extends State<PlaceScreen> {
           onPressed: () => state.toggleFav(place.id),
           icon: Icon(saved ? Icons.favorite : Icons.favorite_border),
           label: Text(saved ? '已收藏' : '收藏'),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: () => showShareDish(context, state, place),
+          icon: const Icon(Icons.photo_outlined),
+          label: const Text('分享菜式相片描述'),
         ),
         const SizedBox(height: 8),
         OutlinedButton.icon(
@@ -1260,3 +1286,198 @@ InputDecoration _field(String hint) {
     focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: primary, width: 2)),
   );
 }
+
+class SuggestionCard extends StatelessWidget {
+  const SuggestionCard({super.key, required this.state, required this.pick});
+  final KalanState state;
+  final Suggestion pick;
+
+  @override
+  Widget build(BuildContext context) {
+    return KCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(pick.ranked.place.name, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 4),
+          Text(pick.reason),
+          const SizedBox(height: 10),
+          FilledButton(onPressed: () => state.openPlace(pick.ranked.place.id), child: const Text('看這間')),
+        ],
+      ),
+    );
+  }
+}
+
+class FriendsScreen extends StatefulWidget {
+  const FriendsScreen({super.key, required this.state});
+  final KalanState state;
+  @override
+  State<FriendsScreen> createState() => _FriendsScreenState();
+}
+
+class _FriendsScreenState extends State<FriendsScreen> {
+  final name = TextEditingController();
+
+  @override
+  void dispose() {
+    name.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = widget.state;
+    final pending = state.friends.where((friend) => friend.status == FriendStatus.pending).toList();
+    final accepted = state.friends.where((friend) => friend.status == FriendStatus.accepted).toList();
+    final allowed = {for (final friend in accepted) friend.id, 'me'};
+    final feed = state.posts.where((post) => allowed.contains(post.authorId)).toList();
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+      children: [
+        const Text('朋友', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w700)),
+        const Text('只給好友看。分享的是菜式相片描述，不是公開廣場。', style: TextStyle(color: muted)),
+        const SizedBox(height: 12),
+        KCard(child: Text(state.tasteLine())),
+        const SizedBox(height: 12),
+        TextField(controller: name, decoration: _field('好友名字')),
+        const SizedBox(height: 8),
+        FilledButton(
+          onPressed: () {
+            state.addFriend(name.text);
+            name.clear();
+          },
+          child: const Text('加好友'),
+        ),
+        if (pending.isNotEmpty) ...[
+          const SizedBox(height: 18),
+          const Text('好友請求', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+          for (final friend in pending)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: KCard(
+                child: Row(
+                  children: [
+                    Expanded(child: Text('${friend.name} · ${friend.note}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700))),
+                    TextButton(onPressed: () => state.acceptFriend(friend.id), child: const Text('接受', style: TextStyle(color: ink, fontWeight: FontWeight.w700))),
+                  ],
+                ),
+              ),
+            ),
+        ],
+        const SizedBox(height: 18),
+        const Text('好友', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 8),
+        if (accepted.isEmpty)
+          const KCard(child: Text('未有好友。'))
+        else
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [for (final friend in accepted) Tag('${friend.name} · ${friend.note}')],
+          ),
+        const SizedBox(height: 18),
+        const Text('動態', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 8),
+        if (feed.isEmpty)
+          const KCard(child: Text('未有分享。'))
+        else
+          for (final post in feed) Padding(padding: const EdgeInsets.only(bottom: 12), child: PostCard(state: state, post: post)),
+        const SizedBox(height: 8),
+        const Text('相片描述按餐牌旗標寫成，這個示範未接上 Vertex Gemini。', style: TextStyle(color: muted, fontSize: 14)),
+      ],
+    );
+  }
+}
+
+class PostCard extends StatelessWidget {
+  const PostCard({super.key, required this.state, required this.post});
+  final KalanState state;
+  final DishPost post;
+
+  @override
+  Widget build(BuildContext context) {
+    final place = _place(post.placeId);
+    return KCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('${post.author} · ${place?.name ?? post.placeId}', style: const TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 8),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(color: primarySoft, borderRadius: BorderRadius.circular(16)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(post.dish, style: const TextStyle(fontFamily: display, fontSize: 22, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 6),
+                Text(post.description),
+              ],
+            ),
+          ),
+          if (post.caption.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(post.caption),
+          ],
+          const SizedBox(height: 8),
+          TextButton(onPressed: place == null ? null : () => state.openPlace(place.id), child: const Text('看餐廳', style: TextStyle(color: ink, fontWeight: FontWeight.w700))),
+        ],
+      ),
+    );
+  }
+}
+
+Future<void> showShareDish(BuildContext context, KalanState state, Place place) async {
+  var index = 0;
+  final caption = TextEditingController();
+  await showDialog<void>(
+    context: context,
+    builder: (context) => StatefulBuilder(
+      builder: (context, setLocal) {
+        final dish = place.dishes[index];
+        final description = describeDishPhoto(place, dish);
+        return AlertDialog(
+          backgroundColor: card,
+          title: const Text('分享給好友'),
+          content: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(place.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (var i = 0; i < place.dishes.length; i++)
+                      KChip(label: place.dishes[i].name, selected: i == index, onTap: () => setLocal(() => index = i)),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                const Text('相片描述', style: TextStyle(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 6),
+                Text(description),
+                const SizedBox(height: 12),
+                TextField(controller: caption, maxLength: 80, decoration: _field('想同好友講的一句')),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消', style: TextStyle(color: ink))),
+            FilledButton(
+              onPressed: () {
+                state.shareDish(place: place, dish: dish, caption: caption.text);
+                Navigator.pop(context);
+              },
+              child: const Text('分享'),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+  caption.dispose();
+}
+

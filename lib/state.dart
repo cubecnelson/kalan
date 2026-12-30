@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'model.dart';
+import 'social.dart';
 
 class KalanState extends ChangeNotifier {
   String view = 'home';
@@ -24,6 +25,8 @@ class KalanState extends ChangeNotifier {
   String textScale = 'lg';
   List<String> favourites = ['cheung-sau', 'green-leaf'];
   List<Review> extraReviews = [];
+  List<Friend> friends = seedFriends();
+  List<DishPost> posts = seedPosts();
   bool ready = false;
 
   static const _key = 'kalan-flutter-v1';
@@ -47,6 +50,18 @@ class KalanState extends ChangeNotifier {
           for (final item in (json['extraReviews'] as List? ?? []))
             Review.fromJson((item as Map).cast<String, Object?>()),
         ];
+        if (json.containsKey('friends')) {
+          friends = [
+            for (final item in (json['friends'] as List? ?? []))
+              Friend.fromJson((item as Map).cast<String, Object?>()),
+          ];
+        }
+        if (json.containsKey('posts')) {
+          posts = [
+            for (final item in (json['posts'] as List? ?? []))
+              DishPost.fromJson((item as Map).cast<String, Object?>()),
+          ];
+        }
         showBanner = (json['showBanner'] as bool?) ?? showBanner;
         if (consentedAt == null) view = 'onboard';
       }
@@ -69,6 +84,8 @@ class KalanState extends ChangeNotifier {
         'textScale': textScale,
         'favourites': favourites,
         'extraReviews': extraReviews.map((r) => r.toJson()).toList(),
+        'friends': friends.map((f) => f.toJson()).toList(),
+        'posts': posts.map((p) => p.toJson()).toList(),
         'showBanner': showBanner,
       }),
     );
@@ -86,7 +103,7 @@ class KalanState extends ChangeNotifier {
   }
 
   void openPlace(String id) {
-    if (view == 'home' || view == 'search' || view == 'profile') returnTo = view;
+    if (view == 'home' || view == 'search' || view == 'profile' || view == 'friends') returnTo = view;
     selectedId = id;
     view = 'place';
     notifyListeners();
@@ -195,6 +212,46 @@ class KalanState extends ChangeNotifier {
     _touch();
   }
 
+  void acceptFriend(String id) {
+    friends = [for (final friend in friends) friend.id == id ? friend.copyWith(status: FriendStatus.accepted) : friend];
+    flash = '已加上好友。';
+    _touch();
+  }
+
+  void addFriend(String name) {
+    final who = name.trim();
+    if (who.isEmpty) return;
+    friends = [
+      ...friends,
+      Friend(id: 'f-${DateTime.now().millisecondsSinceEpoch}', name: who, note: '好友', status: FriendStatus.accepted),
+    ];
+    flash = '已加上$who。';
+    _touch();
+  }
+
+  void shareDish({required Place place, required Dish dish, required String caption}) {
+    final author = displayName.trim().isEmpty ? '我' : displayName.trim();
+    posts = [
+      DishPost(
+        id: 'p-${DateTime.now().millisecondsSinceEpoch}',
+        authorId: 'me',
+        author: author,
+        placeId: place.id,
+        dish: dish.name,
+        caption: caption.trim(),
+        description: describeDishPhoto(place, dish),
+        createdAt: DateTime.now().toIso8601String().substring(0, 10),
+      ),
+      ...posts,
+    ];
+    flash = '已分享給好友。';
+    _touch();
+  }
+
+  List<Suggestion> suggestions() => suggestPlaces(ranked: ranked(), friends: friends, posts: posts);
+
+  String tasteLine() => learnedTaste(friends, posts);
+
   void resetDemo() {
     view = 'home';
     returnTo = 'home';
@@ -213,6 +270,8 @@ class KalanState extends ChangeNotifier {
     consentedAt = '2026-12-01T02:00:00.000Z';
     favourites = ['cheung-sau', 'green-leaf'];
     extraReviews = [];
+    friends = seedFriends();
+    posts = seedPosts();
     _touch();
   }
 
@@ -225,6 +284,8 @@ class KalanState extends ChangeNotifier {
     consentedAt = null;
     favourites = [];
     extraReviews = [];
+    friends = [];
+    posts = [];
     _touch();
   }
 
